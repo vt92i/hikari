@@ -29,7 +29,7 @@ func worker(id int, jobs <-chan string, results chan<- Result, wg *sync.WaitGrou
 		transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
 		client := &http.Client{
 			Transport: transport,
-			Timeout:   10 * time.Second,
+			Timeout:   5 * time.Second,
 		}
 
 		resp, err := client.Get("http://pool.proxyspace.pro")
