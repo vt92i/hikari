@@ -3,7 +3,8 @@ package main
 import (
 	"bufio"
 	"fmt"
-	"log"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,56 +18,67 @@ type Result struct {
 	Latency time.Duration
 }
 
-func worker(id int, jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
-	_ = id
+var (
+	sharedTransport = &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   3 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   3 * time.Second,
+		ResponseHeaderTimeout: 3 * time.Second,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       100 * time.Second,
+	}
+	sharedClient = &http.Client{
+		Transport: sharedTransport,
+		Timeout:   10 * time.Second,
+	}
+)
 
+func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	for proxyAddr := range jobs {
-		start := time.Now()
+	transport := &http.Transport{
+		TLSHandshakeTimeout: 3 * time.Second,
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   5 * time.Second,
+	}
 
-		proxyURL, _ := url.Parse("http://" + proxyAddr)
-		transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-		client := &http.Client{
-			Transport: transport,
-			Timeout:   5 * time.Second,
+	for proxyAddr := range jobs {
+		proxyURL, err := url.Parse("http://" + proxyAddr)
+		if err != nil {
+			results <- Result{Proxy: proxyAddr, Success: false}
+			continue
 		}
 
-		resp, err := client.Get("http://pool.proxyspace.pro")
+		transport.Proxy = http.ProxyURL(proxyURL)
 
-		if err != nil || resp.StatusCode != 200 {
+		start := time.Now()
+		resp, err := client.Get("https://pool.proxyspace.pro")
+
+		if err != nil {
 			results <- Result{Proxy: proxyAddr, Success: false}
-		} else {
+			continue
+		}
+
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode == 200 {
 			results <- Result{Proxy: proxyAddr, Success: true, Latency: time.Since(start)}
-			resp.Body.Close()
+		} else {
+			results <- Result{Proxy: proxyAddr, Success: false}
 		}
 	}
 }
-
 func main() {
-	file, err := os.Open("proxies.txt")
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer file.Close()
-
-	var proxies []string
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		proxies = append(proxies, scanner.Text())
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Fatal(err)
-	}
-
+	proxies := loadProxies("proxies.txt")
 	fmt.Printf("Loaded %d proxies.\n", len(proxies))
 
-	numWorkers := 64
-
-	totalAlive := 0
-	totalDead := 0
+	numWorkers := 128
 
 	jobs := make(chan string, len(proxies))
 	results := make(chan Result, len(proxies))
@@ -74,7 +86,7 @@ func main() {
 
 	for w := 1; w <= numWorkers; w++ {
 		wg.Add(1)
-		go worker(w, jobs, results, &wg)
+		go worker(jobs, results, &wg)
 	}
 
 	for _, p := range proxies {
@@ -87,16 +99,27 @@ func main() {
 		close(results)
 	}()
 
+	var totalAlive, totalDead int
 	for res := range results {
 		if res.Success {
-			fmt.Printf("%s - %v\n", res.Proxy, res.Latency)
+			fmt.Printf("\033[32m[ALIVE]\033[0m %s - %v\n", res.Proxy, res.Latency)
 			totalAlive++
 		} else {
-			fmt.Printf("%s - DEAD\n", res.Proxy)
+			// fmt.Printf("[DEAD] %s\n", res.Proxy)
 			totalDead++
 		}
 	}
 
-	fmt.Println("Total ALIVE:", totalAlive)
-	fmt.Println("Total DEAD:", totalDead)
+	fmt.Printf("\nDone! Alive: %d | Dead: %d\n", totalAlive, totalDead)
+}
+
+func loadProxies(path string) []string {
+	file, _ := os.Open(path)
+	defer file.Close()
+	var p []string
+	s := bufio.NewScanner(file)
+	for s.Scan() {
+		p = append(p, s.Text())
+	}
+	return p
 }
