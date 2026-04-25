@@ -56,16 +56,16 @@ func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 			continue
 		}
 
+		bodyReader := io.LimitReader(resp.Body, 1024)
+		bodyBytes, _ := io.ReadAll(bodyReader)
+		resp.Body.Close()
+
 		if resp.StatusCode == 200 {
-			bodyBytes, _ := io.ReadAll(resp.Body)
 			ip := strings.TrimSpace(string(bodyBytes))
 			results <- Result{Proxy: proxyAddr, IP: ip, Success: true, Latency: time.Since(start)}
 		} else {
 			results <- Result{Proxy: proxyAddr, Success: false}
 		}
-
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
 	}
 }
 func main() {
