@@ -68,6 +68,7 @@ func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 		}
 	}
 }
+
 func main() {
 	proxies := loadProxies("proxies.txt")
 	fmt.Printf("Loaded %d proxies.\n", len(proxies))
