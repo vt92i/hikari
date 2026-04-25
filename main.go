@@ -49,7 +49,7 @@ func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 		transport.Proxy = http.ProxyURL(proxyURL)
 
 		start := time.Now()
-		resp, err := client.Get("https://pool.proxyspace.pro")
+		resp, err := client.Get("https://api.ipify.org")
 
 		if err != nil {
 			results <- Result{Proxy: proxyAddr, Success: false}
