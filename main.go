@@ -24,15 +24,15 @@ func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
-			Timeout:   3 * time.Second,
+			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		TLSHandshakeTimeout:   3 * time.Second,
-		ResponseHeaderTimeout: 3 * time.Second,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       100 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+		MaxIdleConns:          1,
+		MaxIdleConnsPerHost:   1,
+		DisableKeepAlives:     true,
 	}
 	client := &http.Client{
 		Transport: transport,
