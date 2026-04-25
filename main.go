@@ -8,18 +8,22 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
 type Result struct {
 	Proxy   string
+	IP      string
 	Success bool
 	Latency time.Duration
 }
 
-var (
-	sharedTransport = &http.Transport{
+func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
+	defer wg.Done()
+
+	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   3 * time.Second,
@@ -30,21 +34,9 @@ var (
 		MaxIdleConns:          100,
 		IdleConnTimeout:       100 * time.Second,
 	}
-	sharedClient = &http.Client{
-		Transport: sharedTransport,
-		Timeout:   10 * time.Second,
-	}
-)
-
-func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
-	defer wg.Done()
-
-	transport := &http.Transport{
-		TLSHandshakeTimeout: 3 * time.Second,
-	}
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   5 * time.Second,
+		Timeout:   10 * time.Second,
 	}
 
 	for proxyAddr := range jobs {
@@ -64,14 +56,16 @@ func worker(jobs <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 			continue
 		}
 
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-
 		if resp.StatusCode == 200 {
-			results <- Result{Proxy: proxyAddr, Success: true, Latency: time.Since(start)}
+			bodyBytes, _ := io.ReadAll(resp.Body)
+			ip := strings.TrimSpace(string(bodyBytes))
+			results <- Result{Proxy: proxyAddr, IP: ip, Success: true, Latency: time.Since(start)}
 		} else {
 			results <- Result{Proxy: proxyAddr, Success: false}
 		}
+
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
 	}
 }
 func main() {
@@ -102,7 +96,7 @@ func main() {
 	var totalAlive, totalDead int
 	for res := range results {
 		if res.Success {
-			fmt.Printf("\033[32m[ALIVE]\033[0m %s - %v\n", res.Proxy, res.Latency)
+			fmt.Printf("\033[32m[ALIVE]\033[0m %s - %s - %v\n", res.Proxy, res.IP, res.Latency)
 			totalAlive++
 		} else {
 			// fmt.Printf("[DEAD] %s\n", res.Proxy)
